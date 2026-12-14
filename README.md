@@ -30,27 +30,50 @@ Aplicación web pensada exclusivamente para los clientes de una peluquería (sin
 - **Vite**
 - **CSS** (estilos propios, sin frameworks externos)
 
+### Testing y CI
+- **pytest** y **pytest-cov** (ejecución de pruebas y cobertura de líneas y ramas)
+- **httpx** (`TestClient` de FastAPI para pruebas de integración HTTP)
+- **freezegun** (congelación de fecha/hora para pruebas deterministas de reglas temporales)
+- **Playwright (`pytest-playwright`)** (pruebas E2E en navegador Chromium)
+- **GitHub Actions** (ejecución automática de la suite en cada `push` y `pull_request`)
+
 ## Estructura del proyecto
 
 ```text
-aplicación_actividad_1/
+aplicación_actividad_2/
+├── .github/
+│   └── workflows/
+│       └── tests.yml                # CI con GitHub Actions
 ├── backend/
 │   ├── app/
 │   │   ├── __init__.py
-│   │   ├── main.py              # Endpoints FastAPI, CORS e inicialización
-│   │   ├── models.py            # Modelos Pydantic y validaciones
-│   │   ├── database.py          # Capa SQLite: esquema, seed inicial y consultas
-│   │   └── booking_service.py   # Lógica de negocio (huecos, reservas y cancelación)
-│   ├── requirements.txt         # Dependencias de Python
-│   └── peluqueria.db            # Base de datos SQLite (se crea automáticamente)
+│   │   ├── main.py                  # Endpoints FastAPI, CORS e inicialización
+│   │   ├── models.py                # Modelos Pydantic y validaciones
+│   │   ├── database.py              # Capa SQLite: esquema, seed inicial y consultas
+│   │   └── booking_service.py       # Lógica de negocio (huecos, reservas y cancelación)
+│   ├── tests/
+│   │   ├── conftest.py              # Fixtures compartidas (BD SQLite temporal y TestClient)
+│   │   ├── unit/
+│   │   │   ├── test_models.py       # Validaciones de modelos Pydantic
+│   │   │   ├── test_database.py     # Esquema, seed, idempotencia y solapamientos SQLite
+│   │   │   └── test_booking_service.py # Reglas críticas de negocio y límite exacto de 24h
+│   │   ├── integration/
+│   │   │   └── test_api.py          # Endpoints REST, códigos HTTP, flujo completo y CORS
+│   │   └── e2e/
+│   │       ├── conftest.py          # Arranque automático de backend temporal + Vite
+│   │       └── test_e2e.py          # Flujos de navegador con Playwright (Chromium)
+│   ├── pytest.ini                   # Configuración de pytest y marcadores
+│   ├── requirements.txt             # Dependencias de producción
+│   ├── requirements-dev.txt         # Dependencias de testing
+│   └── peluqueria.db                # Base de datos SQLite (se crea automáticamente)
 ├── frontend/
 │   ├── index.html
 │   ├── package.json
 │   └── src/
-│       ├── main.jsx             # Punto de entrada de React
-│       ├── App.jsx              # Navegación por pestañas y carga inicial
-│       ├── api.js               # Cliente HTTP para la API del backend
-│       ├── index.css            # Estilos globales y responsivos
+│       ├── main.jsx                 # Punto de entrada de React
+│       ├── App.jsx                  # Navegación por pestañas y carga inicial
+│       ├── api.js                   # Cliente HTTP para la API del backend
+│       ├── index.css                # Estilos globales y responsivos
 │       └── components/
 │           ├── ServiceCatalog.jsx
 │           ├── WorkingHours.jsx
@@ -73,7 +96,7 @@ Al arrancar el backend, el archivo `backend/peluqueria.db` se crea automáticame
 ### Requisitos previos
 
 - **Python 3.10+**
-- **Node.js 18+** y **npm**
+- **Node.js 20+** y **npm**
 
 ### 1. Clonar el repositorio
 
@@ -139,3 +162,46 @@ Abre en tu navegador la URL que indique Vite (por defecto http://localhost:5173)
 | `POST` | `/api/bookings` | Crea una nueva reserva y devuelve su código único |
 | `GET` | `/api/bookings/{booking_code}` | Consulta los detalles de una reserva por su código |
 | `PATCH` | `/api/bookings/{booking_code}/cancel` | Cancela una reserva (si faltan al menos 24h) |
+
+## Pruebas automatizadas
+
+La aplicación cuenta con una suite de **120 pruebas automatizadas** en tres niveles. Todas las pruebas utilizan bases de datos SQLite temporales aisladas por ejecución, por lo que **nunca modifican `backend/peluqueria.db`**.
+
+- **Unitarias (`-m unit`):** validaciones de `BookingCreate` y modelos Pydantic, esquema/idempotencia/solapamientos en SQLite y lógica de negocio (disponibilidad, horarios, pasado y límite exacto de 24h para cancelar).
+- **Integración (`-m integration`):** endpoints REST de FastAPI con `TestClient`, códigos HTTP (`200`, `201`, `400`, `404`, `409`, `422`), campo `detail`, flujo completo de usuario y cabeceras CORS.
+- **E2E (`-m e2e`):** flujos reales en navegador Chromium con Playwright (catálogo y preselección de servicio, día cerrado, validación de errores y reserva exitosa, y consulta/cancelación en *Mi reserva*).
+
+### Instalación del entorno de pruebas
+
+Desde la carpeta `backend` (con `.venv` activado):
+
+```bash
+pip install -r requirements-dev.txt
+playwright install chromium
+```
+
+> Para las pruebas E2E asegúrate también de haber instalado las dependencias del frontend (`cd frontend && npm install`) y de que no haya otro servidor escuchando en el puerto `5173`.
+
+### Ejecución de las pruebas
+
+Desde la carpeta `backend`:
+
+```bash
+# Ejecutar toda la suite (unitarias + integración + E2E)
+pytest
+
+# Ejecutar por tipo de prueba
+pytest -m unit
+pytest -m integration
+pytest -m e2e
+
+# Ejecutar E2E viendo el navegador Chromium en directo
+pytest -m e2e --headed --slowmo 300
+
+# Cobertura de líneas y ramas del backend (terminal + informe HTML en backend/htmlcov/index.html)
+pytest -m "not e2e" --cov=app --cov-branch --cov-report=term-missing --cov-report=html
+```
+
+### Integración Continua (CI)
+
+El workflow [`.github/workflows/tests.yml`](.github/workflows/tests.yml) ejecuta automáticamente en cada `push` y `pull_request` las pruebas unitarias e integración con informe de cobertura de líneas y ramas, seguido de las pruebas E2E en Chromium.
